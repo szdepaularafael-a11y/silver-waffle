@@ -1,0 +1,106 @@
+name: NEXUS RETROID X ULTRA — Android APK CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install web dependencies, lint, and build Android WebView assets
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+          npm run lint
+          npm run build
+          mkdir -p app/src/main/assets
+          rm -rf app/src/main/assets/*
+          cp -r dist/* app/src/main/assets/
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configure Android SDK 34 & Licenses Safely (No setup-android crash)
+        shell: bash
+        run: |
+          set +o pipefail
+          ANDROID_SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK" >> "$GITHUB_ENV"
+
+          mkdir -p "$ANDROID_SDK/licenses"
+          touch "$ANDROID_SDK/licenses/android-sdk-license" "$ANDROID_SDK/licenses/android-sdk-preview-license"
+          for hash in 24333f8a63b6825ea9c5514f83c2829b004d1fee 8933bad161af4178b1185d1a37fbf41ea5269c55 d56f5187479451eabf01fb78af6dfcb131a6481e; do
+            grep -qxF "$hash" "$ANDROID_SDK/licenses/android-sdk-license" || echo "$hash" >> "$ANDROID_SDK/licenses/android-sdk-license"
+          done
+          grep -qxF "84831b9409646a918e30573bab4c9c91346d8abd" "$ANDROID_SDK/licenses/android-sdk-preview-license" || echo "84831b9409646a918e30573bab4c9c91346d8abd" >> "$ANDROID_SDK/licenses/android-sdk-preview-license"
+
+          SDK_BIN="$(find "$ANDROID_SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          if [ -n "$SDK_BIN" ] && [ -x "$SDK_BIN" ]; then
+            yes | "$SDK_BIN" --sdk_root="$ANDROID_SDK" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$ANDROID_SDK/platforms/android-34" ] || [ ! -d "$ANDROID_SDK/build-tools/34.0.0" ]; then
+              "$SDK_BIN" --sdk_root="$ANDROID_SDK" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+            fi
+          fi
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Validate Project Structure & Toolchain
+        run: |
+          java -version
+          gradle --version
+          bash scripts/validate-project.sh
+
+      - name: Run Kotlin Unit Tests & Assemble Debug APK
+        run: |
+          chmod +x ./gradlew scripts/*.sh
+          gradle --no-daemon clean testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Verify Generated Debug APK
+        run: bash scripts/verify-apk.sh
+
+      - name: Upload NEXUS RETROID X ULTRA Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-RETROID-X-ULTRA-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Android Unit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-RETROID-X-ULTRA-unit-test-reports
+          path: |
+            app/build/reports/tests/
+            core/*/build/reports/tests/
+          if-no-files-found: ignore

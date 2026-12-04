@@ -1,0 +1,6 @@
+{
+  "name": "NEXUS REBOOT X — Pocket Mine OS",
+  "description": "Console gamer launcher, 3D voxel shader studio, NEXUS File OS with 32+ formats and command compiler, AI HTML5 game studio, and Android APK exporter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
